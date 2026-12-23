@@ -1,0 +1,6 @@
+name = "spectral-consensus-damping-envelope"
+version = "0.1.0"
+defaultTargets = ["Module"]
+
+[[lean_lib]]
+name = "Module"
