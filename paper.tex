@@ -1,0 +1,1589 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+
+\geometry{margin=1in}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\States}{\mathcal{S}}
+\newcommand{\res}{\operatorname{res}}
+\newcommand{\eng}{\operatorname{eng}}
+\newcommand{\roll}{\operatorname{rollout}}
+\newcommand{\lean}[1]{\texttt{#1}}
+
+\definecolor{codebackground}{RGB}{247,248,250}
+\definecolor{codekeyword}{RGB}{25,55,125}
+\definecolor{codecomment}{RGB}{45,110,65}
+\definecolor{codeframe}{RGB}{205,210,220}
+
+\lstdefinelanguage{Lean}{
+  morekeywords={
+    import,namespace,end,structure,where,def,theorem,
+    by,induction,with,zero,succ,exact
+  },
+  sensitive=true,
+  morecomment=[l]{--},
+  morecomment=[s]{/-}{-/},
+  morestring=[b]"
+}
+
+\lstdefinestyle{leanstyle}{
+  language=Lean,
+  basicstyle=\small\ttfamily,
+  keywordstyle=\color{codekeyword}\bfseries,
+  commentstyle=\color{codecomment},
+  backgroundcolor=\color{codebackground},
+  frame=single,
+  rulecolor=\color{codeframe},
+  numbers=left,
+  numberstyle=\scriptsize\color{gray},
+  numbersep=8pt,
+  xleftmargin=2em,
+  framexleftmargin=1.5em,
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  literate={→}{{$\rightarrow$}}1
+           {∀}{{$\forall$}}1
+           {≤}{{$\leq$}}1
+}
+
+\lstdefinestyle{shellstyle}{
+  basicstyle=\small\ttfamily,
+  backgroundcolor=\color{codebackground},
+  frame=single,
+  rulecolor=\color{codeframe},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false
+}
+
+\title{\textbf{Spectral Consensus Damping Envelope}\\[0.5em]
+\large A Lean 4 Formalization of Residual and Energy Bounds
+for Discrete-Time Controllers}
+
+\author{Vladimir Kulanov}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We present a Lean 4 formalization of a discrete-time damping
+envelope for controllers equipped with natural-valued residual
+and energy observables. The model represents a controller as a
+state-transition function together with certificates establishing
+that neither observable increases during an individual transition.
+We prove that these local inequalities extend to arbitrary finite
+rollouts, yielding uniform upper bounds determined by the initial
+state. The formalization consists of two structures, a recursively
+defined rollout function, and two inductive theorems. Its proofs
+use only reflexivity and transitivity of the natural-number order,
+without external mathematical libraries or unproved placeholders.
+We explain the relationship between the formal statements and
+their mathematical counterparts, derive additional consequences
+of the discrete model, and identify the assumptions required for
+stronger convergence guarantees. The result establishes an
+abstract safety envelope motivated by spectral consensus control;
+it does not establish a spectral contraction rate, asymptotic
+consensus, or the correctness of any particular spectral
+controller.
+\end{abstract}
+
+\noindent\textbf{Keywords:}
+Lean 4, formal verification, consensus control, discrete-time
+systems, damping, invariant bounds, energy dissipation,
+theorem proving.
+
+\section{Introduction \& Motivation}
+\label{sec:introduction}
+
+Consensus algorithms seek to coordinate multiple agents through
+repeated updates of their local states. A central mathematical
+question is whether these updates reduce disagreement while
+preserving suitable stability properties. In networked systems,
+such questions are frequently analyzed through graph Laplacians,
+spectral properties of transition operators, and energy-like
+functions \cite{olfati2007consensus,mesbahi2010graph}.
+
+A recurring proof pattern in these analyses consists of two
+logically distinct stages:
+\begin{enumerate}
+    \item Establish that a single controller update does not
+    increase a selected measure of disagreement or energy.
+    \item Prove that the resulting inequality remains valid
+    throughout an arbitrarily long finite execution.
+\end{enumerate}
+
+The first stage generally depends on the specific controller,
+network topology, and analytical model. The second stage is
+more abstract: once one-step inequalities are available, their
+propagation through repeated composition follows from elementary
+order-theoretic reasoning.
+
+The present work isolates and formalizes the second stage.
+Rather than introducing a particular network, matrix, or
+eigenvalue decomposition, we represent a controller by an
+abstract transition function accompanied by proofs of its
+one-step damping properties.
+
+This separation has two advantages. First, the resulting theorem
+is independent of controller-specific implementation details.
+Second, the distinction between assumed properties and proved
+properties is explicit in the formal interface.
+
+Lean 4 provides a dependent type theory and a proof-checking
+infrastructure suitable for expressing such certified
+mathematical structures \cite{demoura2021lean}. In the present
+formalization, a damping controller cannot be constructed
+without supplying proofs of both required one-step inequalities.
+
+\subsection{Contributions}
+
+The contributions of this work are:
+\begin{itemize}
+    \item A formal representation of controller states with
+    natural-valued residual and energy observables.
+    \item A proof-carrying representation of damping transitions.
+    \item A recursive definition of arbitrary finite controller
+    rollouts.
+    \item Two Lean 4 theorems establishing uniform residual and
+    energy bounds.
+    \item A mathematical analysis of the resulting invariant,
+    its consequences, and its limitations.
+\end{itemize}
+
+\subsection{Scope of the result}
+
+The term \emph{spectral consensus damping envelope} describes
+the intended application of the abstraction. The formalization
+itself contains no graph Laplacians, eigenvalues, spectral gaps,
+or matrix operators.
+
+Consequently, the formal result should be interpreted as a
+conditional preservation theorem: if a proposed controller
+satisfies the specified one-step inequalities, every finite
+rollout satisfies the corresponding initial-state bounds.
+
+Establishing that a concrete spectral consensus algorithm
+satisfies these hypotheses is a separate verification
+obligation.
+
+\section{Mathematical Model \& Definitions}
+\label{sec:model}
+
+\subsection{Controller state}
+
+Let $\N=\{0,1,2,\ldots\}$ denote the natural numbers, equipped
+with their usual order.
+
+\begin{definition}[Controller state]
+\label{def:state}
+The controller state space is
+$$
+\States=\N\times\N.
+$$
+A state $s\in\States$ is an ordered pair
+$$
+s=(r,e),
+$$
+where $r$ represents a residual and $e$ represents an energy
+quantity.
+\end{definition}
+
+Define the coordinate projections
+$$
+\res:\States\to\N,
+\qquad
+\res(r,e)=r,
+$$
+and
+$$
+\eng:\States\to\N,
+\qquad
+\eng(r,e)=e.
+$$
+
+Both observables are nonnegative by construction. No additional
+relationship between them is assumed. In particular, the model
+does not require the energy to be a function of the residual.
+
+The use of natural numbers permits exact arithmetic and excludes
+negative values at the type level. It also restricts the model
+to discrete-valued observables.
+
+\subsection{Damping transitions}
+
+\begin{definition}[Damping step]
+\label{def:damping}
+A damping step consists of a function
+$$
+D:\States\to\States
+$$
+satisfying, for every $s\in\States$,
+\begin{equation}
+\label{eq:contract}
+\res(D(s))\leq\res(s)
+\end{equation}
+and
+\begin{equation}
+\label{eq:dissipate}
+\eng(D(s))\leq\eng(s).
+\end{equation}
+\end{definition}
+
+Equation~\eqref{eq:contract} is called the
+\emph{residual contraction condition}, and
+Equation~\eqref{eq:dissipate} is called the
+\emph{energy dissipation condition}.
+
+Both inequalities are non-strict. Thus, the terminology
+``contraction'' denotes non-increase in this model and does
+not imply a contraction mapping in the metric-space sense.
+
+\subsection{Product order}
+
+The two damping conditions can be combined using the
+componentwise partial order on $\States$.
+
+\begin{definition}[Componentwise order]
+\label{def:order}
+For states $s,t\in\States$, define
+$$
+s\preceq t
+\quad\Longleftrightarrow\quad
+\res(s)\leq\res(t)
+\;\land\;
+\eng(s)\leq\eng(t).
+$$
+\end{definition}
+
+The damping conditions are equivalent to the single assertion
+$$
+D(s)\preceq s
+\qquad\text{for every }s\in\States.
+$$
+
+Thus, a damping step is a deflationary function with respect
+to the componentwise order.
+
+This property should not be confused with order preservation.
+The model does not assume that
+$$
+s\preceq t
+\quad\Longrightarrow\quad
+D(s)\preceq D(t).
+$$
+The latter condition is unnecessary for the main theorem.
+
+\subsection{Finite rollout}
+
+\begin{definition}[Rollout]
+\label{def:rollout}
+Given a damping step $D$, its rollout is the function
+$$
+\roll_D:\N\times\States\to\States
+$$
+defined recursively by
+\begin{align}
+\roll_D(0,s)&=s,
+\label{eq:rollout-zero}\\
+\roll_D(n+1,s)&=D(\roll_D(n,s)).
+\label{eq:rollout-succ}
+\end{align}
+\end{definition}
+
+Equivalently, $\roll_D(n,s)$ is the result of applying $D$
+exactly $n$ times to the initial state $s$.
+
+For a fixed initial state $s_0$, introduce the trajectory
+$$
+s_n=\roll_D(n,s_0).
+$$
+The recurrence becomes
+$$
+s_{n+1}=D(s_n).
+$$
+Define the corresponding observable sequences by
+$$
+r_n=\res(s_n),
+\qquad
+e_n=\eng(s_n).
+$$
+
+\subsection{Damping envelope}
+
+\begin{definition}[Initial-state damping envelope]
+\label{def:envelope}
+For an initial state $s_0\in\States$, its damping envelope is
+the set
+$$
+\mathcal{E}(s_0)
+=
+\left\{
+s\in\States:
+\res(s)\leq\res(s_0)
+\;\land\;
+\eng(s)\leq\eng(s_0)
+\right\}.
+$$
+\end{definition}
+
+If $s_0=(r_0,e_0)$, then
+$$
+\mathcal{E}(s_0)
+=
+\{0,\ldots,r_0\}
+\times
+\{0,\ldots,e_0\}.
+$$
+
+The envelope is finite, with cardinality
+$$
+|\mathcal{E}(s_0)|=(r_0+1)(e_0+1).
+$$
+
+The principal objective of the formalization is to establish
+that every finite rollout remains within this envelope.
+
+\section{Main Theorem \& Proof Sketch}
+\label{sec:theorem}
+
+\subsection{Residual preservation}
+
+\begin{theorem}[Uniform residual bound]
+\label{thm:residual}
+Let $D$ be a damping step. For every $n\in\N$ and every
+$s\in\States$,
+$$
+\res(\roll_D(n,s))\leq\res(s).
+$$
+\end{theorem}
+
+\begin{proof}
+We proceed by induction on $n$.
+
+\medskip
+\noindent\textbf{Base case.}
+For $n=0$, Equation~\eqref{eq:rollout-zero} gives
+$$
+\res(\roll_D(0,s))=\res(s).
+$$
+The desired inequality follows from reflexivity:
+$$
+\res(s)\leq\res(s).
+$$
+
+\medskip
+\noindent\textbf{Inductive step.}
+Assume that for an arbitrary $k\in\N$,
+$$
+\res(\roll_D(k,s))\leq\res(s).
+$$
+
+By the recursive definition of rollout,
+$$
+\roll_D(k+1,s)=D(\roll_D(k,s)).
+$$
+
+Applying the one-step residual contraction condition to
+$\roll_D(k,s)$ yields
+$$
+\res(D(\roll_D(k,s)))
+\leq
+\res(\roll_D(k,s)).
+$$
+
+Combining this inequality with the induction hypothesis gives
+\begin{align*}
+\res(\roll_D(k+1,s))
+&=\res(D(\roll_D(k,s)))\\
+&\leq\res(\roll_D(k,s))\\
+&\leq\res(s).
+\end{align*}
+
+The conclusion follows by induction.
+\end{proof}
+
+\subsection{Energy preservation}
+
+\begin{theorem}[Uniform energy bound]
+\label{thm:energy}
+Let $D$ be a damping step. For every $n\in\N$ and every
+$s\in\States$,
+$$
+\eng(\roll_D(n,s))\leq\eng(s).
+$$
+\end{theorem}
+
+\begin{proof}
+We again proceed by induction on $n$.
+
+For $n=0$, the rollout definition implies
+$$
+\eng(\roll_D(0,s))=\eng(s),
+$$
+and the result follows by reflexivity.
+
+Suppose that
+$$
+\eng(\roll_D(k,s))\leq\eng(s)
+$$
+holds for some $k\in\N$.
+
+The one-step energy dissipation condition gives
+$$
+\eng(D(\roll_D(k,s)))
+\leq
+\eng(\roll_D(k,s)).
+$$
+
+Consequently,
+\begin{align*}
+\eng(\roll_D(k+1,s))
+&=\eng(D(\roll_D(k,s)))\\
+&\leq\eng(\roll_D(k,s))\\
+&\leq\eng(s).
+\end{align*}
+
+The result follows by induction.
+\end{proof}
+
+\subsection{Combined damping envelope}
+
+\begin{theorem}[Spectral consensus damping envelope]
+\label{thm:envelope}
+For every damping step $D$, every initial state
+$s_0\in\States$, and every horizon $n\in\N$,
+$$
+\roll_D(n,s_0)\in\mathcal{E}(s_0).
+$$
+Equivalently,
+$$
+\boxed{
+\begin{aligned}
+0&\leq\res(\roll_D(n,s_0))\leq\res(s_0),\\
+0&\leq\eng(\roll_D(n,s_0))\leq\eng(s_0).
+\end{aligned}
+}
+$$
+\end{theorem}
+
+\begin{proof}
+The upper bounds follow from Theorems~\ref{thm:residual}
+and~\ref{thm:energy}. The lower bounds follow from the fact
+that both observables take values in $\N$.
+
+Membership in $\mathcal{E}(s_0)$ follows directly from
+Definition~\ref{def:envelope}.
+\end{proof}
+
+The Lean source establishes the two componentwise upper bounds
+as separate declarations. Theorem~\ref{thm:envelope} is their
+mathematical conjunction, together with natural-number
+nonnegativity; it is not a separate declaration in the supplied
+source.
+
+\subsection{Proof principle}
+
+Both formal proofs instantiate the following general
+order-theoretic observation.
+
+\begin{lemma}[Propagation of a one-step bound]
+\label{lem:general}
+Let $X$ be a set, let $(P,\leq)$ be a preorder, and let
+$F:X\to X$ and $V:X\to P$ satisfy
+$$
+V(F(x))\leq V(x)
+\qquad\text{for every }x\in X.
+$$
+Then, for every $n\in\N$,
+$$
+V(F^n(x))\leq V(x).
+$$
+\end{lemma}
+
+\begin{proof}
+When $n=0$, the assertion follows from reflexivity.
+For the successor case, transitivity yields
+$$
+V(F^{n+1}(x))
+\leq V(F^n(x))
+\leq V(x).
+$$
+Induction completes the proof.
+\end{proof}
+
+The supplied Lean development specializes this principle to
+$X=\States$, $P=\N$, and the two coordinate projections.
+The generalized lemma is presented here to clarify the proof
+structure and is not independently formalized in the source.
+
+\subsection{Additional mathematical consequences}
+
+The following consequences further characterize the model.
+They are mathematical deductions from the specified assumptions,
+rather than additional theorems included in the Lean file.
+
+\begin{corollary}[Monotonicity along a trajectory]
+\label{cor:monotone}
+For every $m,n\in\N$ with $m\leq n$,
+$$
+r_n\leq r_m,
+\qquad
+e_n\leq e_m.
+$$
+\end{corollary}
+
+\begin{proof}
+The one-step damping conditions imply
+$$
+r_{k+1}\leq r_k,
+\qquad
+e_{k+1}\leq e_k
+$$
+for every $k\in\N$. Repeated application of transitivity
+from $k=m$ through $k=n-1$ establishes the claim. When
+$m=n$, the result follows by reflexivity.
+\end{proof}
+
+\begin{corollary}[Forward invariance]
+\label{cor:invariance}
+For every initial state $s_0$,
+$$
+D(\mathcal{E}(s_0))\subseteq\mathcal{E}(s_0).
+$$
+\end{corollary}
+
+\begin{proof}
+Let $s\in\mathcal{E}(s_0)$. Then
+$$
+D(s)\preceq s\preceq s_0.
+$$
+Transitivity of the componentwise order yields
+$D(s)\preceq s_0$, which is equivalent to
+$D(s)\in\mathcal{E}(s_0)$.
+\end{proof}
+
+\begin{corollary}[Finite stabilization]
+\label{cor:stabilization}
+For the deterministic natural-valued model of
+Definition~\ref{def:damping}, every trajectory reaches a fixed
+point. More precisely, if $s_0=(r_0,e_0)$, then there exists
+$N\in\N$ satisfying
+$$
+N\leq r_0+e_0
+$$
+such that
+$$
+s_n=s_N
+\qquad\text{for every }n\geq N.
+$$
+\end{corollary}
+
+\begin{proof}
+Define the integer-valued potential
+$$
+\Phi(s)=\res(s)+\eng(s).
+$$
+
+If $D(s)\neq s$, then at least one coordinate decreases
+strictly. Since neither coordinate increases and both are
+natural numbers,
+$$
+\Phi(D(s))+1\leq\Phi(s).
+$$
+
+Let $M=\Phi(s_0)$. If $s_{k+1}\neq s_k$ for every
+$k\in\{0,\ldots,M\}$, then repeated application of the
+preceding inequality gives
+$$
+\Phi(s_{M+1})+(M+1)\leq M,
+$$
+which contradicts $\Phi(s_{M+1})\geq 0$.
+
+Therefore, there exists $N\leq M$ for which
+$s_{N+1}=s_N$. Since the update is the same deterministic
+function at every step,
+$$
+s_{N+2}=D(s_{N+1})=D(s_N)=s_N.
+$$
+Induction establishes $s_n=s_N$ for all $n\geq N$.
+\end{proof}
+
+\begin{remark}
+Finite stabilization does not imply stabilization at the
+origin. A nonzero state may be a fixed point of the controller.
+Moreover, the argument depends essentially on the discrete
+state representation and on the fact that the two observables
+constitute the entire controller state.
+\end{remark}
+
+\section{Formalization Architecture in Lean 4}
+\label{sec:formalization}
+
+\subsection{Organization}
+
+The formalization is contained in the namespace
+\lean{SpectralDamping}. Its architecture is deliberately small:
+the state representation is separated from the certified
+transition, and the transition is separated from its iterated
+execution.
+
+Table~\ref{tab:architecture} summarizes the declarations.
+
+\begin{table}[htbp]
+\centering
+\caption{Principal declarations in \lean{Proof.lean}.}
+\label{tab:architecture}
+\small
+\begin{tabular}{
+  @{}p{0.39\linewidth}
+  p{0.17\linewidth}
+  p{0.34\linewidth}@{}
+}
+\toprule
+\textbf{Declaration} &
+\textbf{Kind} &
+\textbf{Mathematical role}\\
+\midrule
+\lean{ControllerState} &
+Structure &
+State space $\N\times\N$.\\[3pt]
+
+\lean{DampingStep} &
+Structure &
+Transition and one-step certificates.\\[3pt]
+
+\lean{rollout} &
+Definition &
+Recursive finite iteration.\\[3pt]
+
+\lean{rollout\_residual\_bound} &
+Theorem &
+Uniform residual upper bound.\\[3pt]
+
+\lean{rollout\_energy\_bound} &
+Theorem &
+Uniform energy upper bound.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{State representation}
+
+The state is represented by a Lean structure with two fields.
+
+\begin{lstlisting}[style=leanstyle]
+structure ControllerState where
+  residual : Nat
+  energy : Nat
+\end{lstlisting}
+
+The type \lean{Nat} provides the natural-number representation
+of each observable. The generated field projections correspond
+to the mathematical maps $\res$ and $\eng$.
+
+Unlike a representation using unrestricted integers, this
+choice makes nonnegativity intrinsic to the type.
+
+\subsection{Proof-carrying damping transitions}
+
+A controller transition is represented by the following
+structure.
+
+\begin{lstlisting}[style=leanstyle]
+structure DampingStep where
+  step : ControllerState → ControllerState
+  contract : ∀ s, (step s).residual ≤ s.residual
+  dissipate : ∀ s, (step s).energy ≤ s.energy
+\end{lstlisting}
+
+The first field is computational: it specifies the transition
+function. The other two fields are propositions accompanied by
+their proofs.
+
+For a value \lean{D : DampingStep}, the expression
+\lean{D.contract s} supplies a proof of
+$$
+\res(D(s))\leq\res(s),
+$$
+while \lean{D.dissipate s} supplies a proof of
+$$
+\eng(D(s))\leq\eng(s).
+$$
+
+This architecture makes the assumptions of the rollout
+theorems explicit. In particular, the formalization does not
+derive the one-step bounds for arbitrary functions. Instead,
+it requires them when constructing a certified damping step.
+
+\subsection{Recursive execution}
+
+The rollout function is defined through recursion on its
+natural-number horizon.
+
+\begin{lstlisting}[style=leanstyle]
+def rollout (D : DampingStep) :
+    Nat → ControllerState → ControllerState
+  | 0, s => s
+  | n + 1, s => D.step (rollout D n s)
+\end{lstlisting}
+
+The recursive call uses the predecessor $n$, so termination
+follows structurally from the natural-number argument.
+
+The defining equations correspond directly to
+Equations~\eqref{eq:rollout-zero}
+and~\eqref{eq:rollout-succ}. Lean can reduce the rollout
+expression at zero and at a successor by definitional
+computation, which eliminates the need for auxiliary rewriting
+lemmas in the proofs.
+
+\subsection{Residual theorem}
+
+The residual bound is implemented as follows.
+
+\begin{lstlisting}[style=leanstyle]
+theorem rollout_residual_bound
+    (D : DampingStep) (n : Nat)
+    (s : ControllerState) :
+    (rollout D n s).residual ≤ s.residual := by
+  induction n with
+  | zero => exact Nat.le_refl _
+  | succ k ih =>
+      exact Nat.le_trans
+        (D.contract (rollout D k s)) ih
+\end{lstlisting}
+
+The induction tactic generates two proof obligations.
+
+\paragraph{Zero case.}
+After definitional reduction, the goal is
+$$
+\res(s)\leq\res(s).
+$$
+The term \lean{Nat.le\_refl \_} proves it by reflexivity.
+
+\paragraph{Successor case.}
+The induction hypothesis \lean{ih} has mathematical content
+$$
+\res(\roll_D(k,s))\leq\res(s).
+$$
+
+The certificate application
+\lean{D.contract (rollout D k s)} supplies
+$$
+\res(D(\roll_D(k,s)))\leq\res(\roll_D(k,s)).
+$$
+
+The theorem \lean{Nat.le\_trans} composes these proofs into
+the desired successor inequality.
+
+\subsection{Energy theorem}
+
+The energy proof has the same inductive structure.
+
+\begin{lstlisting}[style=leanstyle]
+theorem rollout_energy_bound
+    (D : DampingStep) (n : Nat)
+    (s : ControllerState) :
+    (rollout D n s).energy ≤ s.energy := by
+  induction n with
+  | zero => exact Nat.le_refl _
+  | succ k ih =>
+      exact Nat.le_trans
+        (D.dissipate (rollout D k s)) ih
+\end{lstlisting}
+
+The only substantive changes are the observable projection
+and the certificate used in the inductive step.
+
+The parallel structure demonstrates that the two invariants
+are logically independent. The residual theorem requires no
+energy hypothesis in its proof, and the energy theorem
+requires no residual hypothesis in its proof.
+
+\subsection{Logical dependencies}
+
+The proof architecture has the following dependency pattern:
+$$
+\begin{array}{c}
+\texttt{ControllerState}\\
+\downarrow\\
+\texttt{DampingStep}\\
+\downarrow\\
+\texttt{rollout}\\
+\downarrow\\
+\begin{array}{cc}
+\texttt{rollout\_residual\_bound}
+&
+\texttt{rollout\_energy\_bound}
+\end{array}
+\end{array}
+$$
+
+In addition to the definitions and the supplied damping
+certificates, the explicit natural-number order lemmas used
+by both proofs are
+$$
+\texttt{Nat.le\_refl}
+\qquad\text{and}\qquad
+\texttt{Nat.le\_trans}.
+$$
+
+The formalization imports \lean{Lean} and does not require
+Mathlib or any third-party mathematical library.
+
+\section{Examples \& Limitations}
+\label{sec:examples}
+
+\subsection{Identity controller}
+
+\begin{example}[Non-dissipating controller]
+\label{ex:identity}
+Consider the transition
+$$
+D_{\mathrm{id}}(r,e)=(r,e).
+$$
+
+Both damping conditions hold with equality:
+$$
+\res(D_{\mathrm{id}}(r,e))=r,
+\qquad
+\eng(D_{\mathrm{id}}(r,e))=e.
+$$
+
+For every $n\in\N$,
+$$
+\roll_{D_{\mathrm{id}}}(n,(r,e))=(r,e).
+$$
+\end{example}
+
+The identity controller demonstrates that the formal hypotheses
+are consistent and that the established envelope is sharp:
+neither upper bound can be reduced uniformly over all admissible
+controllers.
+
+It also gives a counterexample to any claim that the existing
+hypotheses imply eventual zero residual.
+
+\subsection{Unit-decrement controller}
+
+\begin{example}[Discrete linear damping]
+\label{ex:decrement}
+Let truncated subtraction be defined by
+$$
+a\mathbin{\dotminus}b=\max\{a-b,0\},
+$$
+where the subtraction on the right is interpreted in the
+integers.
+
+Define
+$$
+D_{\mathrm{dec}}(r,e)
+=
+(r\mathbin{\dotminus}1,\,
+ e\mathbin{\dotminus}1).
+$$
+
+Since
+$$
+r\mathbin{\dotminus}1\leq r,
+\qquad
+e\mathbin{\dotminus}1\leq e,
+$$
+this transition satisfies both damping conditions.
+
+Induction on $n$ establishes the exact trajectory
+$$
+\roll_{D_{\mathrm{dec}}}(n,(r_0,e_0))
+=
+(r_0\mathbin{\dotminus}n,\,
+ e_0\mathbin{\dotminus}n).
+$$
+\end{example}
+
+For the initial state $(4,6)$, the trajectory is shown in
+Table~\ref{tab:trajectory}.
+
+\begin{table}[htbp]
+\centering
+\caption{Illustrative rollout of the unit-decrement controller
+from $(4,6)$.}
+\label{tab:trajectory}
+\begin{tabular}{ccccc}
+\toprule
+$n$ & $r_n$ & $e_n$ & $r_n\leq4$ & $e_n\leq6$\\
+\midrule
+0 & 4 & 6 & Yes & Yes\\
+1 & 3 & 5 & Yes & Yes\\
+2 & 2 & 4 & Yes & Yes\\
+3 & 1 & 3 & Yes & Yes\\
+4 & 0 & 2 & Yes & Yes\\
+5 & 0 & 1 & Yes & Yes\\
+6 & 0 & 0 & Yes & Yes\\
+7 & 0 & 0 & Yes & Yes\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+This controller reaches the origin after
+$\max\{r_0,e_0\}$ steps. The stronger conclusion follows from
+the specific decrement rule, not from the abstract damping
+conditions alone.
+
+\subsection{A controller with a nonzero limiting residual}
+
+\begin{example}[Partial damping]
+\label{ex:partial}
+Consider the transition
+$$
+D_{\mathrm{partial}}(r,e)
+=
+(r,e\mathbin{\dotminus}1).
+$$
+
+Its rollout is
+$$
+\roll_{D_{\mathrm{partial}}}(n,(r_0,e_0))
+=
+(r_0,e_0\mathbin{\dotminus}n).
+$$
+
+Both damping conditions hold, but the residual remains exactly
+$r_0$ at every step.
+\end{example}
+
+For $r_0>0$, the system stabilizes at $(r_0,0)$ without
+eliminating the residual. This example shows that energy
+dissipation alone need not imply residual convergence.
+
+The examples in this section are mathematical instances of the
+abstract interface. They are not additional executable examples
+or certified controller constructions in the supplied Lean
+source.
+
+\subsection{Relationship to spectral consensus}
+
+A classical linear consensus model has the form
+$$
+x_{k+1}=Wx_k,
+$$
+where $x_k\in\mathbb{R}^m$ collects agent states and
+$W\in\mathbb{R}^{m\times m}$ is an update matrix.
+
+For illustration, suppose that $W$ is symmetric and doubly
+stochastic, and define the consensus projection
+$$
+J=\frac{1}{m}\mathbf{1}\mathbf{1}^{\mathsf T}.
+$$
+
+The disagreement vector is
+$$
+z_k=(I-J)x_k.
+$$
+
+The identities $WJ=JW=J$ imply
+$$
+z_{k+1}=(W-J)z_k.
+$$
+
+If the spectral norm satisfies
+$$
+\|W-J\|_2\leq 1,
+$$
+then
+$$
+\|z_{k+1}\|_2
+\leq
+\|z_k\|_2.
+$$
+
+Consequently, both the residual
+$$
+R(x_k)=\|z_k\|_2
+$$
+and the quadratic energy
+$$
+E(x_k)=\|z_k\|_2^2
+$$
+are non-increasing.
+
+This illustrates how a spectral argument can motivate the
+one-step conditions used in the formalization.
+
+However, these observables are real-valued, whereas
+\lean{ControllerState} contains natural numbers. Furthermore,
+the pair of observables need not determine the next pair
+uniquely for a general matrix $W$.
+
+A rigorous connection to the supplied Lean model would
+therefore require either a suitable discrete abstraction with
+a well-defined certified transition or a generalized
+formalization that retains the underlying agent state and
+allows real-valued observables.
+
+The spectral calculation above is explanatory and is not
+verified by the supplied Lean development.
+
+\subsection{Limitations}
+
+\paragraph{No spectral analysis.}
+The source contains no representation of matrices, eigenvalues,
+graph connectivity, or spectral gaps. The word ``spectral''
+does not identify an additional formal hypothesis.
+
+\paragraph{No strict contraction.}
+The one-step conditions allow equality. In particular, the
+formalization does not provide a constant $q\in[0,1)$ for
+which
+$$
+r_{n+1}\leq q r_n.
+$$
+
+\paragraph{No consensus guarantee.}
+A proof of $r_n\to 0$ requires additional assumptions.
+Example~\ref{ex:identity} demonstrates that the present
+hypotheses are insufficient.
+
+\paragraph{Discrete observables only.}
+The type \lean{Nat} does not directly model arbitrary real
+norms, continuous energies, or floating-point measurement
+errors. A numerical abstraction must be justified separately.
+
+\paragraph{No coupling between observables.}
+The model does not assume a functional dependence such as
+$$
+e_n=r_n^2.
+$$
+It also does not assume that zero energy implies zero residual.
+
+\paragraph{No hidden controller state.}
+The two observables constitute the full formal state. Internal
+memory, network topology changes, and agent-level variables
+are not represented.
+
+\paragraph{Time-independent deterministic dynamics.}
+The rollout iterates a single function $D$. Switching
+controllers, nondeterministic transitions, stochastic updates,
+and external disturbances are outside the supplied interface.
+
+\paragraph{Conditional implementation correctness.}
+The formal proofs verify the propagation of certified
+inequalities. They do not establish that any physical device,
+numerical implementation, or distributed protocol satisfies
+those inequalities.
+
+\section{Verification \& Reproducibility}
+\label{sec:verification}
+
+\subsection{Source artifact}
+
+The complete supplied formalization is reproduced in
+Appendix~\ref{app:source}. Its verification requires a Lean 4
+toolchain with Lake available.
+
+The source contains:
+\begin{itemize}
+    \item one import of the Lean library;
+    \item one namespace;
+    \item two structure declarations;
+    \item one recursive definition;
+    \item two theorem declarations;
+    \item zero \lean{sorry} placeholders;
+    \item zero explicit user-defined axioms.
+\end{itemize}
+
+Both theorem declarations contain complete proof scripts.
+These source-level properties can be inspected directly in
+Appendix~\ref{app:source}.
+
+\subsection{Minimal Lake project}
+
+A minimal project may be organized as follows.
+
+\begin{lstlisting}[style=shellstyle]
+spectral-damping/
+  lean-toolchain
+  lakefile.toml
+  Proof.lean
+\end{lstlisting}
+
+The file \lean{Proof.lean} should contain the source reproduced
+in Appendix~\ref{app:source}.
+
+A minimal \lean{lakefile.toml} is:
+
+\begin{lstlisting}[style=shellstyle]
+name = "spectral_damping"
+version = "0.1.0"
+defaultTargets = ["Proof"]
+
+[[lean_lib]]
+name = "Proof"
+\end{lstlisting}
+
+The default target explicitly includes the module containing
+the formalization.
+
+For example, a concrete Lean release can be selected by placing
+the following toolchain identifier in \lean{lean-toolchain}:
+
+\begin{lstlisting}[style=shellstyle]
+leanprover/lean4:v4.19.0
+\end{lstlisting}
+
+This identifier is an example reproducibility configuration,
+not a claim that the supplied artifact was originally developed
+or independently tested with that particular release.
+
+\subsection{Build procedure}
+
+From the project root, record the installed toolchain versions
+and invoke the build:
+
+\begin{lstlisting}[style=shellstyle]
+lean --version
+lake --version
+lake build
+\end{lstlisting}
+
+The command \lean{lake build} should elaborate and check the
+\lean{Proof} library target. A successful build requires a
+zero exit status and the absence of compilation errors.
+
+An additional direct check of the source can be requested
+through the Lake environment:
+
+\begin{lstlisting}[style=shellstyle]
+lake env lean Proof.lean
+\end{lstlisting}
+
+A clean rebuild can be performed using:
+
+\begin{lstlisting}[style=shellstyle]
+lake clean
+lake build
+\end{lstlisting}
+
+No external mathematical package installation is required by
+the supplied source.
+
+\subsection{Zero-\texttt{sorry} audit}
+
+Lean permits incomplete proofs to be temporarily represented by
+\lean{sorry}. Such placeholders are inappropriate for a
+completed verification artifact.
+
+The supplied \lean{Proof.lean} contains zero occurrences of
+\lean{sorry}. A simple source-level audit may be performed
+using:
+
+\begin{lstlisting}[style=shellstyle]
+grep -n -w 'sorry' Proof.lean
+\end{lstlisting}
+
+For the reproduced source, no matching lines should be
+reported.
+
+Because a textual search alone cannot establish the logical
+dependencies of elaborated declarations, an additional axiom
+audit is recommended.
+
+Create an auxiliary file \lean{Audit.lean} containing:
+
+\begin{lstlisting}[style=leanstyle]
+import Proof
+
+#print axioms SpectralDamping.rollout_residual_bound
+#print axioms SpectralDamping.rollout_energy_bound
+\end{lstlisting}
+
+After building the project, execute:
+
+\begin{lstlisting}[style=shellstyle]
+lake env lean Audit.lean
+\end{lstlisting}
+
+The resulting dependency reports should be inspected for
+unexpected axioms, particularly \lean{sorryAx}. Neither proof
+requires an admitted mathematical hypothesis beyond the
+explicitly quantified certified controller.
+
+\subsection{Verification criteria}
+
+Table~\ref{tab:verification} distinguishes properties visible
+directly in the source from checks requiring execution of the
+Lean toolchain.
+
+\begin{table}[htbp]
+\centering
+\caption{Verification criteria and evidence.}
+\label{tab:verification}
+\small
+\begin{tabular}{
+  @{}p{0.42\linewidth}
+  p{0.22\linewidth}
+  p{0.26\linewidth}@{}
+}
+\toprule
+\textbf{Criterion} &
+\textbf{Evidence} &
+\textbf{Status}\\
+\midrule
+Residual theorem present &
+Source inspection &
+Present\\[3pt]
+
+Energy theorem present &
+Source inspection &
+Present\\[3pt]
+
+Complete proof scripts &
+Source inspection &
+Present\\[3pt]
+
+Number of \lean{sorry} placeholders &
+Source inspection &
+Zero\\[3pt]
+
+Explicit user-defined axioms &
+Source inspection &
+Zero\\[3pt]
+
+Third-party library imports &
+Source inspection &
+None\\[3pt]
+
+Successful \lean{lake build} &
+Tool execution &
+To be reproduced\\[3pt]
+
+Elaborated axiom dependencies &
+\lean{\#print axioms} &
+To be audited\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The build and audit commands specify a reproducible
+verification procedure. No build transcript or independently
+executed toolchain result accompanies the supplied source;
+accordingly, successful execution is not asserted here as an
+observed experimental result.
+
+\subsection{Trusted verification boundary}
+
+The intended verification boundary consists of Lean's
+elaboration and kernel-checking infrastructure, the imported
+Lean declarations, and the explicitly stated mathematical
+assumptions.
+
+The proofs do not rely on numerical simulation, finite testing,
+or an external arithmetic solver. Their validity is independent
+of any particular rollout horizon because induction quantifies
+over every natural number.
+
+Nevertheless, a kernel-checked theorem establishes the
+proposition as encoded. Correct interpretation of the model,
+appropriateness of the damping assumptions, and correspondence
+with a concrete consensus implementation remain separate
+scientific responsibilities.
+
+\section{Discussion}
+\label{sec:discussion}
+
+The principal benefit of the formalization is its separation of
+local controller certification from global execution reasoning.
+
+A controller designer is responsible for establishing
+$$
+\res(D(s))\leq\res(s)
+$$
+and
+$$
+\eng(D(s))\leq\eng(s)
+$$
+for every admissible state. Once these obligations are
+discharged, the rollout theorems apply uniformly to all finite
+execution horizons.
+
+The formalization also illustrates the distinction between a
+safety property and a progress property. The damping envelope
+is a safety result: no trajectory can exceed its initial
+residual or energy. Reaching consensus is a progress result:
+the residual must eventually vanish or approach zero.
+
+The former does not imply the latter.
+
+\subsection{Potential extensions}
+
+Several extensions would increase the applicability of the
+formal development.
+
+\paragraph{Generic ordered observables.}
+The two inductive proofs could be unified using a generic
+state type, an observable function, and a preordered codomain,
+as in Lemma~\ref{lem:general}. This would support observables
+other than natural numbers.
+
+\paragraph{Strict damping certificates.}
+For discrete-valued residuals, an additional condition
+$$
+\res(s)>0
+\quad\Longrightarrow\quad
+\res(D(s))<\res(s)
+$$
+would imply that the residual reaches zero in at most
+$\res(s_0)$ steps. This conclusion follows from the
+well-foundedness of the natural-number order and is stronger
+than the current envelope guarantee.
+
+\paragraph{Quantitative contraction.}
+For real-valued nonnegative observables, a certified inequality
+$$
+R(D(s))\leq qR(s),
+\qquad 0\leq q<1,
+$$
+would support a geometric estimate
+$$
+R(\roll_D(n,s))\leq q^n R(s).
+$$
+Such an extension would require a different observable type
+and additional analytical infrastructure.
+
+\paragraph{Agent-level spectral models.}
+An expanded formalization could represent agent states,
+consensus projections, and matrix updates explicitly. One
+could then derive one-step certificates from spectral
+assumptions rather than requiring them as primitive structure
+fields.
+
+\paragraph{Time-varying transitions.}
+The envelope argument can be generalized mathematically to
+sequences of transitions $D_0,D_1,\ldots$ satisfying common
+one-step inequalities. Such a generalization would accommodate
+switching dynamics while preserving the central inductive
+proof pattern.
+
+These extensions are proposed research directions and are not
+part of the supplied Lean artifact.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We presented a Lean 4 formalization of a damping envelope for
+discrete-time controllers with natural-valued residual and
+energy observables.
+
+The supplied development establishes two uniform bounds:
+$$
+\res(\roll_D(n,s))\leq\res(s)
+$$
+and
+$$
+\eng(\roll_D(n,s))\leq\eng(s).
+$$
+
+Both hold for every certified damping transition, every
+initial state, and every finite rollout horizon.
+
+The proofs are direct applications of natural-number induction,
+reflexivity, and transitivity. The source contains zero
+\lean{sorry} placeholders and introduces no explicit
+user-defined axioms.
+
+The mathematical analysis additionally shows that the
+deterministic discrete model stabilizes at a fixed point after
+finitely many steps, although that fixed point need not
+represent consensus. This stabilization result is a derived
+mathematical consequence rather than a theorem included in the
+supplied Lean file.
+
+The formalization provides a compact foundation for separating
+controller-specific damping certificates from general invariant
+preservation. Its central limitation is equally explicit:
+spectral properties and convergence guarantees must be
+established through additional assumptions and further
+formal development.
+
+\begin{thebibliography}{9}
+
+\bibitem{olfati2007consensus}
+R.~Olfati-Saber, J.~A.~Fax, and R.~M.~Murray.
+\newblock Consensus and cooperation in networked multi-agent
+systems.
+\newblock \emph{Proceedings of the IEEE},
+95(1):215--233, 2007.
+\newblock
+\href{https://doi.org/10.1109/JPROC.2006.887293}
+{doi:10.1109/JPROC.2006.887293}.
+
+\bibitem{mesbahi2010graph}
+M.~Mesbahi and M.~Egerstedt.
+\newblock \emph{Graph Theoretic Methods in Multiagent Networks}.
+\newblock Princeton Series in Applied Mathematics.
+Princeton University Press, Princeton, NJ, 2010.
+\newblock ISBN 978-0-691-14061-2.
+
+\bibitem{demoura2021lean}
+L.~de~Moura and S.~Ullrich.
+\newblock The Lean 4 theorem prover and programming language.
+\newblock In A.~Platzer and G.~Sutcliffe, editors,
+\emph{Automated Deduction---CADE 28},
+volume 12699 of \emph{Lecture Notes in Computer Science},
+pages 625--635.
+Springer, 2021.
+\newblock
+\href{https://doi.org/10.1007/978-3-030-79876-5_37}
+{doi:10.1007/978-3-030-79876-5\_37}.
+
+\end{thebibliography}
+
+\appendix
+
+\section{Complete Lean 4 Source}
+\label{app:source}
+
+The following listing reproduces the complete supplied
+\lean{Proof.lean} artifact, including both theorem statements
+and their proof terms.
+
+\begin{lstlisting}[
+  style=leanstyle,
+  caption={Complete formalization in Proof.lean.},
+  label={lst:complete-source}
+]
+import Lean
+
+namespace SpectralDamping
+
+structure ControllerState where
+  residual : Nat
+  energy : Nat
+
+structure DampingStep where
+  step : ControllerState → ControllerState
+  contract : ∀ s, (step s).residual ≤ s.residual
+  dissipate : ∀ s, (step s).energy ≤ s.energy
+
+def rollout (D : DampingStep) : Nat → ControllerState → ControllerState
+  | 0, s => s
+  | n + 1, s => D.step (rollout D n s)
+
+theorem rollout_residual_bound (D : DampingStep) (n : Nat) (s : ControllerState) :
+    (rollout D n s).residual ≤ s.residual := by
+  induction n with
+  | zero => exact Nat.le_refl _
+  | succ k ih => exact Nat.le_trans (D.contract (rollout D k s)) ih
+
+theorem rollout_energy_bound (D : DampingStep) (n : Nat) (s : ControllerState) :
+    (rollout D n s).energy ≤ s.energy := by
+  induction n with
+  | zero => exact Nat.le_refl _
+  | succ k ih => exact Nat.le_trans (D.dissipate (rollout D k s)) ih
+
+end SpectralDamping
+\end{lstlisting}
+
+\section{Correspondence Between Mathematics and Lean}
+\label{app:correspondence}
+
+Table~\ref{tab:correspondence} provides a direct correspondence
+between the mathematical notation used throughout the paper
+and the expressions appearing in the Lean formalization.
+
+\begin{table}[htbp]
+\centering
+\caption{Mathematical notation and Lean expressions.}
+\label{tab:correspondence}
+\small
+\begin{tabular}{
+  @{}p{0.33\linewidth}
+  p{0.57\linewidth}@{}
+}
+\toprule
+\textbf{Mathematical notation} &
+\textbf{Lean expression}\\
+\midrule
+$\N$ &
+\lean{Nat}\\[3pt]
+
+$\States$ &
+\lean{ControllerState}\\[3pt]
+
+$s\in\States$ &
+\lean{s : ControllerState}\\[3pt]
+
+$\res(s)$ &
+\lean{s.residual}\\[3pt]
+
+$\eng(s)$ &
+\lean{s.energy}\\[3pt]
+
+Certified transition $D$ &
+\lean{D : DampingStep}\\[3pt]
+
+$D(s)$ &
+\lean{D.step s}\\[3pt]
+
+$\res(D(s))\leq\res(s)$ &
+\lean{D.contract s} (proof)\\[3pt]
+
+$\eng(D(s))\leq\eng(s)$ &
+\lean{D.dissipate s} (proof)\\[3pt]
+
+$\roll_D(n,s)$ &
+\lean{rollout D n s}\\[3pt]
+
+$\res(\roll_D(n,s))$ &
+\lean{(rollout D n s).residual}\\[3pt]
+
+$\eng(\roll_D(n,s))$ &
+\lean{(rollout D n s).energy}\\[3pt]
+
+Reflexivity of $\leq$ &
+\lean{Nat.le\_refl}\\[3pt]
+
+Transitivity of $\leq$ &
+\lean{Nat.le\_trans}\\[3pt]
+
+Theorem~\ref{thm:residual} &
+\lean{rollout\_residual\_bound}\\[3pt]
+
+Theorem~\ref{thm:energy} &
+\lean{rollout\_energy\_bound}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+This correspondence identifies precisely which mathematical
+claims are represented by declarations in the source. The
+combined envelope, generalized propagation lemma, stabilization
+corollary, and illustrative spectral analysis are mathematical
+expositions or extensions beyond those declarations.
+
+\end{document}
